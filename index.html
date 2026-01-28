@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Music Box - Voice Note Player</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Initial Setup Screen -->
+        <div id="setup-screen" class="screen active">
+            <h1 class="title">Music Box</h1>
+            <p class="subtitle">Record or upload a voice note</p>
+
+            <div class="input-options">
+                <button id="record-btn" class="action-btn">
+                    <span class="btn-icon">🎤</span>
+                    <span class="btn-text">Record Audio</span>
+                </button>
+
+                <div class="divider">
+                    <span>or</span>
+                </div>
+
+                <label class="action-btn upload-btn">
+                    <span class="btn-icon">📁</span>
+                    <span class="btn-text">Upload Audio</span>
+                    <input type="file" id="audio-upload" accept=".mp3,.wav,.m4a,audio/*" hidden>
+                </label>
+            </div>
+
+            <!-- Recording UI (hidden by default) -->
+            <div id="recording-ui" class="recording-ui hidden">
+                <div class="recording-indicator">
+                    <span class="pulse"></span>
+                    <span class="recording-text">Recording...</span>
+                </div>
+                <div class="recording-time">0:00</div>
+                <button id="stop-record-btn" class="stop-btn">Stop Recording</button>
+            </div>
+        </div>
+
+        <!-- Music Box Player Screen -->
+        <div id="player-screen" class="screen">
+            <div class="player-header">
+                <button id="back-btn" class="back-btn">← New Recording</button>
+                <label class="image-upload-btn">
+                    <span>Add Image</span>
+                    <input type="file" id="image-upload" accept=".jpg,.jpeg,.png,image/*" hidden>
+                </label>
+            </div>
+
+            <div class="music-box-container">
+                <!-- 3D Perspective Container -->
+                <div class="perspective-wrapper">
+                    <div class="music-box-platform">
+                        <!-- Image Overlay -->
+                        <div id="image-overlay" class="image-overlay"></div>
+
+                        <!-- Waveform Canvas -->
+                        <canvas id="waveform-canvas" class="waveform-canvas"></canvas>
+
+                        <!-- Playhead indicator -->
+                        <div id="playhead" class="playhead"></div>
+                    </div>
+
+                    <!-- Handle -->
+                    <div class="handle-container">
+                        <div id="handle" class="handle">
+                            <div class="handle-grip"></div>
+                            <div class="handle-arm"></div>
+                            <div class="handle-knob"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <p class="instruction">Rotate the handle to play</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
