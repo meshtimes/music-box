@@ -376,8 +376,36 @@ html, body {
     }
 }
 
+/* Play/Pause Button (accessibility) */
+.play-pause-btn {
+    margin-top: 16px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    color: #666;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.play-pause-btn:hover {
+    border-color: #555;
+    color: #fff;
+    background: #222;
+}
+
+.play-pause-btn:active {
+    transform: scale(0.95);
+}
+
 .instruction {
-    margin-top: 30px;
+    margin-top: 12px;
     color: #555;
     font-size: 0.875rem;
     text-align: center;

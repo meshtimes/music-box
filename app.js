@@ -44,8 +44,9 @@ class MusicBox {
         this.handleCenterX = 0;
         this.handleCenterY = 0;
         this.lastDragTime = 0;
-        this.dragVelocity = 0;
-        this.playbackTimeout = null;
+        this.handleRotation = 0;
+        this.movementTimeout = null;
+        this.autoPlay = false;
 
         // DOM elements
         this.setupScreen = document.getElementById('setup-screen');
@@ -62,6 +63,8 @@ class MusicBox {
         this.playhead = document.getElementById('playhead');
         this.imageOverlay = document.getElementById('image-overlay');
         this.inputOptions = document.querySelector('.input-options');
+        this.playPauseBtn = document.getElementById('play-pause-btn');
+        this.loadingOverlay = document.getElementById('loading-overlay');
 
         this.init();
     }
@@ -92,6 +95,25 @@ class MusicBox {
 
         // Prevent context menu on long press
         this.handle.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        // Play/pause button (accessibility)
+        if (this.playPauseBtn) {
+            this.playPauseBtn.addEventListener('click', () => this.togglePlayPause());
+        }
+    }
+
+    // ==================== Loading State ====================
+
+    showLoading() {
+        if (this.loadingOverlay) {
+            this.loadingOverlay.classList.remove('hidden');
+        }
+    }
+
+    hideLoading() {
+        if (this.loadingOverlay) {
+            this.loadingOverlay.classList.add('hidden');
+        }
     }
 
     // ==================== Audio Recording ====================
@@ -177,7 +199,7 @@ class MusicBox {
         const file = event.target.files[0];
         if (!file) return;
 
-        // Check file size (rough duration estimate: 1MB ≈ 1 minute for mp3)
+        // Check file size (rough duration estimate: 1MB ~ 1 minute for mp3)
         if (file.size > 20 * 1024 * 1024) { // 20MB limit
             alert('File too large. Please upload a smaller audio file.');
             return;
@@ -190,6 +212,8 @@ class MusicBox {
 
     async loadAudioFromBlob(blob) {
         try {
+            this.showLoading();
+
             // Initialize audio context if needed
             if (!this.audioContext) {
                 this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
@@ -211,11 +235,14 @@ class MusicBox {
             // Generate waveform data
             this.generateWaveformData();
 
+            this.hideLoading();
+
             // Switch to player screen
             this.showPlayerScreen();
 
         } catch (err) {
             console.error('Error loading audio:', err);
+            this.hideLoading();
             alert('Could not load audio file. Please try a different file.');
             this.resetToSetup();
         }
@@ -239,7 +266,9 @@ class MusicBox {
 
         // Normalize
         const max = Math.max(...this.waveformData);
-        this.waveformData = this.waveformData.map(v => v / max);
+        if (max > 0) {
+            this.waveformData = this.waveformData.map(v => v / max);
+        }
 
         this.drawWaveform();
     }
@@ -259,6 +288,22 @@ class MusicBox {
         }
     }
 
+    getMaxDuration() {
+        return this.audioBuffer ? Math.min(this.audioBuffer.duration, 120) : 0;
+    }
+
+    getCurrentPosition() {
+        if (!this.audioBuffer) return 0;
+        const maxDuration = this.getMaxDuration();
+
+        if (this.isPlaying && this.audioContext) {
+            const elapsed = this.audioContext.currentTime - this.lastPlayTime;
+            return Math.min(this.playbackPosition + elapsed, maxDuration);
+        }
+
+        return Math.min(this.playbackPosition, maxDuration);
+    }
+
     drawWaveform() {
         const canvas = this.waveformCanvas;
         const ctx = canvas.getContext('2d');
@@ -274,12 +319,10 @@ class MusicBox {
         const maxHeight = (canvas.height - padding * 2) * 0.8;
         const centerY = canvas.height / 2;
 
-        // Calculate playback progress
-        const progress = this.audioBuffer
-            ? this.playbackPosition / Math.min(this.audioBuffer.duration, 120)
-            : 0;
-
-        ctx.fillStyle = 'rgba(80, 80, 80, 0.6)';
+        // Calculate playback progress from actual current position
+        const currentPos = this.getCurrentPosition();
+        const maxDuration = this.getMaxDuration();
+        const progress = maxDuration > 0 ? currentPos / maxDuration : 0;
 
         this.waveformData.forEach((value, index) => {
             const x = padding + index * (barWidth + barGap);
@@ -330,10 +373,10 @@ class MusicBox {
             this.audioContext.resume();
         }
 
-        // Clear any pending pause
-        if (this.playbackTimeout) {
-            clearTimeout(this.playbackTimeout);
-            this.playbackTimeout = null;
+        // Clear any pending movement timeout
+        if (this.movementTimeout) {
+            clearTimeout(this.movementTimeout);
+            this.movementTimeout = null;
         }
     }
 
@@ -342,7 +385,6 @@ class MusicBox {
 
         const currentX = event.clientX;
         const currentY = event.clientY;
-        const deltaTime = Date.now() - this.lastDragTime;
 
         // Calculate angular movement (for circular rotation)
         const currentAngle = Math.atan2(
@@ -367,18 +409,35 @@ class MusicBox {
             ? horizontalContribution
             : circularContribution;
 
-        // Calculate velocity
-        if (deltaTime > 0) {
-            this.dragVelocity = movement / deltaTime;
-        }
-
-        // Only play if there's significant movement
+        // Only act on significant movement
         if (Math.abs(movement) > 1) {
-            this.advancePlayback(movement);
+            // Update handle visual rotation
+            this.handleRotation += movement * 2;
+            const knob = this.handle.querySelector('.handle-knob');
+            knob.style.transform = `translateX(-50%) rotate(${this.handleRotation}deg)`;
+
+            // Forward movement starts/continues playback
+            if (movement > 0 && !this.isPlaying) {
+                this.playAudio();
+            } else if (movement < 0 && this.isPlaying) {
+                // Backward movement pauses
+                this.pauseAudio();
+            }
+
             this.lastDragX = currentX;
             this.lastDragY = currentY;
             this.lastAngle = currentAngle;
             this.lastDragTime = Date.now();
+
+            // Reset movement timeout - pause if no movement for 150ms
+            if (this.movementTimeout) {
+                clearTimeout(this.movementTimeout);
+            }
+            this.movementTimeout = setTimeout(() => {
+                if (this.isDragging && this.isPlaying && !this.autoPlay) {
+                    this.pauseAudio();
+                }
+            }, 150);
         }
     }
 
@@ -388,32 +447,16 @@ class MusicBox {
         this.isDragging = false;
         this.handle.classList.remove('rotating');
 
-        // Pause audio immediately when handle stops
-        this.pauseAudio();
-    }
-
-    advancePlayback(movement) {
-        if (!this.audioBuffer) return;
-
-        // Map movement to playback advancement
-        // Positive movement = move forward, negative = move backward
-        const sensitivity = 0.003; // Adjust for desired speed
-        const maxDuration = Math.min(this.audioBuffer.duration, 120);
-        const deltaTime = movement * sensitivity * maxDuration;
-
-        // Update playback position
-        this.playbackPosition = Math.max(0, Math.min(maxDuration, this.playbackPosition + deltaTime));
-
-        // Start or continue playing audio only when moving forward
-        if (movement > 0) {
-            this.playAudio();
-        } else {
-            // Pause when moving backward
-            this.pauseAudio();
+        // Clear movement timeout
+        if (this.movementTimeout) {
+            clearTimeout(this.movementTimeout);
+            this.movementTimeout = null;
         }
 
-        // Redraw waveform with new position
-        this.drawWaveform();
+        // Pause audio when handle is released (unless autoplay is on)
+        if (!this.autoPlay) {
+            this.pauseAudio();
+        }
     }
 
     // ==================== Audio Playback ====================
@@ -426,13 +469,20 @@ class MusicBox {
             this.audioContext.resume();
         }
 
-        // If already playing at correct position, just continue
+        // If already playing, just continue
         if (this.isPlaying) return;
 
         // Stop any existing playback
         if (this.sourceNode) {
-            this.sourceNode.stop();
+            try { this.sourceNode.stop(); } catch (e) { /* already stopped */ }
             this.sourceNode = null;
+        }
+
+        const maxDuration = this.getMaxDuration();
+
+        // Reset to start if at end
+        if (this.playbackPosition >= maxDuration - 0.05) {
+            this.playbackPosition = 0;
         }
 
         // Create new source
@@ -440,60 +490,76 @@ class MusicBox {
         this.sourceNode.buffer = this.audioBuffer;
         this.sourceNode.connect(this.audioContext.destination);
 
-        // Start from current position
-        const maxDuration = Math.min(this.audioBuffer.duration, 120);
-        this.sourceNode.start(0, this.playbackPosition);
+        // Start from current position, limited to max duration
+        this.sourceNode.start(0, this.playbackPosition, maxDuration - this.playbackPosition);
         this.lastPlayTime = this.audioContext.currentTime;
         this.isPlaying = true;
 
+        this.updatePlayPauseButton();
+
         // Handle audio end
         this.sourceNode.onended = () => {
-            if (this.playbackPosition >= maxDuration - 0.1) {
+            if (!this.isPlaying) return; // Already stopped manually
+            const currentPos = this.getCurrentPosition();
+            if (currentPos >= maxDuration - 0.1) {
                 this.playbackPosition = 0;
                 this.isPlaying = false;
+                this.autoPlay = false;
+                this.updatePlayPauseButton();
                 this.drawWaveform();
             }
         };
 
-        // Start position tracking
+        // Start position tracking animation loop
         this.trackPlaybackPosition();
     }
 
     pauseAudio() {
         if (!this.isPlaying) return;
 
-        // Update position before stopping
-        if (this.audioContext && this.lastPlayTime) {
-            const elapsed = this.audioContext.currentTime - this.lastPlayTime;
-            this.playbackPosition += elapsed;
-        }
+        // Save actual position from audio context before stopping
+        this.playbackPosition = this.getCurrentPosition();
 
         if (this.sourceNode) {
-            this.sourceNode.stop();
+            try { this.sourceNode.stop(); } catch (e) { /* already stopped */ }
             this.sourceNode = null;
         }
 
         this.isPlaying = false;
         cancelAnimationFrame(this.positionTracker);
+
+        this.updatePlayPauseButton();
+
+        // Final draw at paused position
+        this.drawWaveform();
+    }
+
+    togglePlayPause() {
+        if (this.isPlaying) {
+            this.autoPlay = false;
+            this.pauseAudio();
+        } else {
+            this.autoPlay = true;
+            // Initialize audio context on interaction (iOS)
+            if (this.audioContext && this.audioContext.state === 'suspended') {
+                this.audioContext.resume();
+            }
+            this.playAudio();
+        }
+    }
+
+    updatePlayPauseButton() {
+        if (!this.playPauseBtn) return;
+        this.playPauseBtn.textContent = this.isPlaying ? '\u23F8' : '\u25B6';
+        this.playPauseBtn.setAttribute('aria-label', this.isPlaying ? 'Pause' : 'Play');
     }
 
     trackPlaybackPosition() {
         if (!this.isPlaying) return;
 
-        // Update playback position based on actual audio context time
-        const elapsed = this.audioContext.currentTime - this.lastPlayTime;
-        const currentPosition = this.playbackPosition + elapsed;
-        const maxDuration = Math.min(this.audioBuffer.duration, 120);
+        // Redraw waveform with current position (handles both bars and playhead)
+        this.drawWaveform();
 
-        // Update position display without modifying the actual position
-        // (actual position is updated on pause)
-        const displayPosition = Math.min(currentPosition, maxDuration);
-
-        // Update playhead
-        const progress = displayPosition / maxDuration;
-        this.playhead.style.left = `${progress * 100}%`;
-
-        // Continue tracking
         this.positionTracker = requestAnimationFrame(() => this.trackPlaybackPosition());
     }
 
@@ -520,16 +586,29 @@ class MusicBox {
         this.recordingUI.classList.add('hidden');
         this.inputOptions.classList.remove('hidden');
         this.recordingTime.textContent = '0:00';
+
+        // Ensure canvas is properly sized after screen transition
+        requestAnimationFrame(() => {
+            this.resizeCanvas();
+        });
     }
 
     resetToSetup() {
         // Stop any playback
+        this.autoPlay = false;
         this.pauseAudio();
 
         // Reset state
         this.playbackPosition = 0;
         this.audioBuffer = null;
         this.waveformData = [];
+        this.handleRotation = 0;
+
+        // Clear movement timeout
+        if (this.movementTimeout) {
+            clearTimeout(this.movementTimeout);
+            this.movementTimeout = null;
+        }
 
         // Clear image overlay
         this.imageOverlay.style.backgroundImage = '';
@@ -537,6 +616,10 @@ class MusicBox {
         // Reset file inputs
         this.audioUpload.value = '';
         this.imageUpload.value = '';
+
+        // Reset handle rotation visual
+        const knob = this.handle.querySelector('.handle-knob');
+        knob.style.transform = 'translateX(-50%)';
 
         // Switch screens
         this.playerScreen.classList.remove('active');
@@ -548,6 +631,9 @@ class MusicBox {
 
         // Reset playhead
         this.playhead.style.left = '0';
+
+        // Reset play/pause button
+        this.updatePlayPauseButton();
     }
 }
 
